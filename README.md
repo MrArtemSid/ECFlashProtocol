@@ -11,7 +11,7 @@ Experimental tools for the Samsung NP350V5C, Compal LA-8861P, ENE KB9012. **Not 
 | `flash` | Separate programmer host | Requests a body-only update via flashrom; verifies all 128 KiB. |
 | `verify` | Either, offline | Compares a separate full readback to the expected merged image. |
 
-**No internal LPC erase, programming or dump.** Even the vendor's full read path can stop the controller that manages power and cooling. The firmware handshake, OS coordination and recovery from interruption have not been established for Linux. `flashrom -p internal` is not a substitute: it can target the system firmware instead.
+**Experimental in-system mode:** see [the separate native LPC service tool](lpc/README.md). It can dump and update the EC directly on the laptop, only in a dedicated Linux service boot. It is not hardware-qualified. Even a dump stops the controller that manages power and cooling. The commands in the table above belong to the Python tool; its write path is still external only. Never substitute `flashrom -p internal`: that can target the system BIOS.
 
 ## Start on the laptop
 
@@ -69,4 +69,4 @@ The P06AAL module names are misleading. `ECFlashProtocol` probes external SPI ID
 - `BBEcReflash` `0x424`: recovery marker check; recovery can also modify the first 8 KiB. That mode is intentionally not implemented.
 - [flashrom ENE definitions](https://github.com/flashrom/flashrom/blob/main/flashchips/ene.c) and [EDI driver](https://github.com/flashrom/flashrom/blob/main/edi.c).
 
-Run `python3 -m unittest -v` without root. Tests use synthetic files only. The integration test uses real flashrom with a file-backed `dummy` programmer (tested on 1.8.0, skipped if `/usr/bin/flashrom` is absent). That model has coarse erase geometry and may expand the layout to the full file. The tests verify layout arguments and final bytes, **not** physical erase boundaries, EDI signaling, hardware reliability or downgrade compatibility.
+Run `make test` without root (x86-64 Linux, Python 3.10+, C11 compiler, OpenSSL development headers). Use `python3 -m unittest -v test_kb9012` for the Python-only suite. Tests use synthetic files only. The integration test uses real flashrom with a file-backed `dummy` programmer (tested on 1.8.0, skipped if `/usr/bin/flashrom` is absent). That model has coarse erase geometry and may expand the layout to the full file. The tests verify layout arguments and final bytes, **not** physical erase boundaries, EDI signaling, hardware reliability or downgrade compatibility.

@@ -4,3 +4,7 @@ __pycache__/
 *.rom
 *.efi
 *.log
+/kb9012-lpc
+/lpc/test
+/core
+/core.*
