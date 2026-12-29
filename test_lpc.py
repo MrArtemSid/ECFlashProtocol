@@ -5,6 +5,39 @@ import unittest
 from pathlib import Path
 
 
+class DiagnosticCLI(unittest.TestCase):
+    def test_isolated_interface(self):
+        with tempfile.TemporaryDirectory() as temp:
+            tool = Path(temp) / "diag"
+            subprocess.run(
+                [
+                    "cc",
+                    "-std=c11",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-O2",
+                    "-DDIAGNOSTIC_DUMP",
+                    "lpc/linux.c",
+                    "-lcrypto",
+                    "-o",
+                    tool,
+                ],
+                check=True,
+            )
+            for args in [
+                ["flash", "LA-8861P", "--recovery-ready", "old", "new", "0" * 64],
+                ["dump", "LA-8861P", "--recovery-ready", "path"],
+                ["dump"],
+                ["dump", "LA-8862P", "--recovery-ready", "--ac-only", "dest"],
+            ]:
+                p = subprocess.run([tool, *args], check=False, capture_output=True)
+                self.assertEqual(p.returncode, 2)
+            p = subprocess.run([tool, "check"], check=False, capture_output=True, text=True)
+            self.assertIn("EC Diagnostics", p.stdout)
+            self.assertIn(p.returncode, (0, 1))
+
+
 class ServiceCLI(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

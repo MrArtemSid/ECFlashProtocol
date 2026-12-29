@@ -48,10 +48,17 @@ static void put(unsigned addr, uint8_t v) {
 }
 #include "engine.h"
 
-static uint8_t original[SIZE], target[SIZE], observed[SIZE];
+static uint8_t observed[SIZE];
+#ifndef DIAGNOSTIC_DUMP
+static uint8_t original[SIZE], target[SIZE];
+#endif
 static const char *const errors[] = {"verified",
                                      "KB9012 ID or Compal signature mismatch",
+#ifdef DIAGNOSTIC_DUMP
+                                     "stable AC connection required",
+#else
                                      "AC and at least 50% battery required",
+#endif
                                      "EC busy or already in programming mode",
                                      "mailbox handshake failed; EC state uncertain",
                                      "flash timeout",
@@ -110,9 +117,17 @@ static bool platform(void) {
 }
 static bool service(void) {
     char cmd[4096];
-    if (geteuid() != 0 || getppid() != 1 || !isatty(0) || !isatty(1) || !isatty(2) ||
-        !read_text("/proc/cmdline", cmd, sizeof cmd) || !match("/proc/1/comm", "sh"))
+    if (geteuid() != 0 || !read_text("/proc/cmdline", cmd, sizeof cmd))
         return false;
+#ifdef DIAGNOSTIC_DUMP
+    if (!match("/proc/1/comm", "systemd") ||
+        !match("/proc/self/cgroup", "0::/system.slice/kb9012-dump.service") ||
+        !match("/sys/class/net/enp2s0/carrier", "1"))
+        return false;
+#else
+    if (getppid() != 1 || !isatty(0) || !isatty(1) || !isatty(2) || !match("/proc/1/comm", "sh"))
+        return false;
+#endif
     unsigned flags = 0;
     for (char *p = strtok(cmd, " \t"); p; p = strtok(NULL, " \t")) {
         if (!strcmp(p, "--"))
@@ -123,8 +138,16 @@ static bool service(void) {
             flags |= 2;
         if (!strcmp(p, "i8042.noaux"))
             flags |= 4;
+#ifdef DIAGNOSTIC_DUMP
+        if (!strcmp(p, "systemd.unit=multi-user.target"))
+            flags |= 8;
+        else if (!strncmp(p, "systemd.unit=", 13) || !strncmp(p, "init=", 5) ||
+                 !strncmp(p, "rdinit=", 7))
+            return false;
+#else
         if (!strcmp(p, "init=/bin/sh") || !strcmp(p, "rdinit=/bin/sh"))
             flags |= 8;
+#endif
     }
     struct stat st;
     if (flags != 15 || stat("/sys/firmware/acpi", &st) == 0 || errno != ENOENT)
@@ -205,7 +228,11 @@ static int run(bool writing) {
     if (sigprocmask(SIG_BLOCK, &mask, NULL) || mlockall(MCL_CURRENT | MCL_FUTURE) ||
         ioperm(0xfd61, 3, 1))
         return SYSTEM;
+#ifdef DIAGNOSTIC_DUMP
+    int rc = writing ? RANGE : transaction(NULL, NULL, observed);
+#else
     int rc = transaction(writing ? original : NULL, writing ? target : NULL, observed);
+#endif
     if (ioperm(0xfd61, 3, 0) && !rc)
         return IO_CLEANUP;
     return rc;
@@ -213,10 +240,27 @@ static int run(bool writing) {
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "check")) {
         bool env = service(), board = platform();
+#ifdef DIAGNOSTIC_DUMP
+        printf("EC Diagnostics (dump only): %s\nDMI/PCI: %s\n", env ? "OK" : "not ready",
+#else
         printf("Service boot: %s\nDMI/PCI: %s\n", env ? "OK" : "not ready",
+#endif
                board ? "OK" : "unsupported or unreadable");
         return env && board ? 0 : 1;
     }
+#ifdef DIAGNOSTIC_DUMP
+    if (argc != 6 || strcmp(argv[1], "dump") || strcmp(argv[2], "LA-8861P") ||
+        strcmp(argv[3], "--recovery-ready") || strcmp(argv[4], "--ac-only")) {
+        fputs("Usage: kb9012-diag check | dump LA-8861P --recovery-ready --ac-only NEWFILE\n",
+              stderr);
+        return 2;
+    }
+    char hex[65];
+    const bool writing = false, dump = true;
+    const char *output = argv[5];
+    if (!output_ready(output)) {
+#else
+    const char *output = argc == 5 ? argv[4] : NULL;
     bool plan = argc == 4 && !strcmp(argv[1], "plan");
     bool writing = argc == 7 && !strcmp(argv[1], "flash");
     bool dump = argc == 5 && !strcmp(argv[1], "dump");
@@ -247,7 +291,8 @@ int main(int argc, char **argv) {
             fputs("Wrong confirmation hash\n", stderr);
             return 1;
         }
-    } else if (!output_ready(argv[4])) {
+    } else if (!output_ready(output)) {
+#endif
         fputs("Need a new writable output path\n", stderr);
         return 1;
     }
@@ -259,7 +304,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "LPC: %s (status %d). See service guide.\n", errors[rc], rc);
         return rc;
     }
-    if (dump && (!valid(observed) || !save(argv[4]) || !hash(observed, hex))) {
+    if (dump && (!valid(observed) || !save(output) || !hash(observed, hex))) {
         fputs("Invalid EC image or failed backup; do not use output\n", stderr);
         return 1;
     }

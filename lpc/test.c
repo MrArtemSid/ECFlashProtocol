@@ -102,6 +102,45 @@ static void init(void) {
     no_ack = busy = lost = trip = bad_read = stuck_ack = drop_reset = false;
     corrupt_future = false;
 }
+#ifdef DIAGNOSTIC_DUMP
+static void diagnostic_init(void) {
+    init();
+    reg[0xff00] = 0xa3;
+    reg[0xf4ce] = 7;
+    reg[0xfe9e] = 0x10;
+    memcpy(reg + 0xfa97, "P\x01\0AAL.000", 10);
+}
+int main(void) {
+    diagnostic_init();
+    assert(transaction(NULL, NULL, result) == OK);
+    assert(reads == 2 * SIZE && !memcmp(chip, result, SIZE) && !erases && !programs);
+    assert(!reg[RESET] && !reg[CFG] && !reg[ACK]);
+    diagnostic_init();
+    assert(transaction(before, after, result) == RANGE && !reg[0xf98b] && !reads);
+    diagnostic_init();
+    reg[0xf4a3] = 0;
+    assert(transaction(NULL, NULL, result) == POWER && !reg[0xf98b]);
+    diagnostic_init();
+    reg[0xf4a3] = 255;
+    assert(transaction(NULL, NULL, result) == POWER && !reg[0xf98b]);
+    diagnostic_init();
+    reg[0xff00] = 0xc3;
+    assert(transaction(NULL, NULL, result) == IDENTITY && !reg[0xf98b]);
+    diagnostic_init();
+    reg[0xfa98] = 0;
+    assert(transaction(NULL, NULL, result) == IDENTITY && !reg[0xf98b]);
+    diagnostic_init();
+    bad_read = true;
+    assert(transaction(NULL, NULL, result) == UNSTABLE && !reg[RESET] && !reg[CFG]);
+    diagnostic_init();
+    stuck_ack = true;
+    assert(transaction(NULL, NULL, result) == RESUME && !reg[RESET] && !reg[CFG]);
+    diagnostic_init();
+    no_ack = true;
+    assert(transaction(NULL, NULL, result) == HANDSHAKE && !reads);
+    puts("PASS: A3:04 P10AAL AC-only double read, no writes, faults, cleanup");
+}
+#else
 int main(void) {
     init();
     assert(transaction(NULL, NULL, result) == 0);
@@ -215,3 +254,4 @@ int main(void) {
     assert(!memcmp(chip, after, SIZE));
     puts("PASS: changed pages, both boundaries, 864-page write, readback, rollback and faults");
 }
+#endif

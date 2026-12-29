@@ -47,7 +47,13 @@ static bool set_checked(unsigned addr, uint8_t value) {
     put(addr, value);
     return get(addr) == value;
 }
-static bool identity(void) { return get(0xff00) == 0xc3 && get(0xff24) == 4; }
+static bool identity(void) {
+#ifdef DIAGNOSTIC_DUMP
+    return get(0xff00) == 0xa3 && get(0xff24) == 4;
+#else
+    return get(0xff00) == 0xc3 && get(0xff24) == 4;
+#endif
+}
 static bool version_ok(void) {
     uint8_t v[10];
     for (unsigned i = 0; i < sizeof v; i++)
@@ -68,11 +74,20 @@ static bool version_ok(void) {
                 return false;
         }
     }
+#ifdef DIAGNOSTIC_DUMP
+    if ((v[1] != 1 && v[1] != '1') || (v[2] != 0 && v[2] != '0'))
+        return false;
+#endif
     return v[0] == 'P' && !memcmp(v + 3, "AAL", 3);
 }
 static bool power_good(void) {
-    unsigned ac = get(0xf4a3), charge = get(0xf4ce);
+    unsigned ac = get(0xf4a3);
+#ifdef DIAGNOSTIC_DUMP
+    return ac != 255 && (ac & 128) && get(0xf4a3) == ac;
+#else
+    unsigned charge = get(0xf4ce);
     return ac != 255 && (ac & 128) && charge >= 50 && charge <= 100;
+#endif
 }
 static bool held(void) {
     return identity() && get(RESET) == (reset_orig | 1) && get(CFG) == (cfg_orig | MODE);
@@ -142,6 +157,7 @@ static int leave(int rc) {
         return RESUME;
     return rc;
 }
+#ifndef DIAGNOSTIC_DUMP
 /* OFBD 0x5040/0x5130 select alternate timings on some revisions.
  * Only accept a starting state identical to what the vendor restores. */
 static uint8_t variant, clock_a, clock_b, gate;
@@ -229,11 +245,17 @@ static int apply(const uint8_t *old, const uint8_t *target, bool *attempted) {
         return STATE;
     return memcmp(second, target, SIZE) ? VERIFY : OK;
 }
+#endif
 static int transaction(const uint8_t *backup, const uint8_t *target, uint8_t *out) {
+#ifdef DIAGNOSTIC_DUMP
+    if (backup || target)
+        return RANGE;
+#else
     if (!!backup != !!target || (target && (!unchanged_edges(backup, target) ||
                                             target[0x4005] != 9 || backup[0x4005] != 9)))
         return RANGE;
     bool attempted[(END - FIRST) / PAGE] = {false};
+#endif
     int rc = enter();
     if (rc)
         return rc == RESUME ? leave(RESUME) : rc;
@@ -242,6 +264,9 @@ static int transaction(const uint8_t *backup, const uint8_t *target, uint8_t *ou
         rc = snapshot(second);
     if (!rc && memcmp(out, second, SIZE))
         rc = UNSTABLE;
+#ifdef DIAGNOSTIC_DUMP
+    return leave(rc);
+#else
     if (rc || !target)
         return leave(rc);
     if (memcmp(out, backup, SIZE))
@@ -264,4 +289,5 @@ static int transaction(const uint8_t *backup, const uint8_t *target, uint8_t *ou
     if (apply(out, backup, NULL))
         return RECOVERY;
     return leave(RESTORED);
+#endif
 }

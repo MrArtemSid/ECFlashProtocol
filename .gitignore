@@ -1,10 +1,14 @@
 __pycache__/
 .ruff_cache/
 *.bin
+!/firmware/NP350V5C_P06AAL_EC.bin
+/lpc/a3/test
 *.rom
 *.efi
 *.log
 /kb9012-lpc
 /lpc/test
+/lpc/test-diag
+/kb9012-diag
 /core
 /core.*
